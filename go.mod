@@ -28,11 +28,11 @@ require (
 	github.com/onsi/ginkgo v1.16.5 // indirect
 	github.com/onsi/gomega v1.24.0 // indirect
 	github.com/spf13/pflag v1.1.0 // indirect
-	golang.org/x/exp/typeparams v0.0.0-20261128033645-f63ec7c7eed0 // indirect
+	golang.org/x/exp/typeparams v0.0.0-20261206190424-7640f1e0f9bf // indirect
 	golang.org/x/mod v0.43.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
-	golang.org/x/telemetry v0.0.0-20261124234621-1402bdb29cb5 // indirect
+	golang.org/x/telemetry v0.0.0-20261202151440-a64a06f94404 // indirect
 	golang.org/x/vuln v1.10.0 // indirect
 )
 
