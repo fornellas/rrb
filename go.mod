@@ -1,6 +1,6 @@
 module github.com/fornellas/rrb
 
-go 1.27.4
+go 1.27.5
 
 require (
 	al.essio.dev/pkg/shellescape v1.6.1
@@ -14,7 +14,7 @@ require (
 	github.com/sirupsen/logrus v1.10.2
 	github.com/spf13/cobra v1.10.2
 	github.com/williammartin/subreaper v0.0.0-20181101193406-731d9ece6883
-	golang.org/x/tools v0.53.0
+	golang.org/x/tools v0.54.0
 	honnef.co/go/tools v0.8.2
 )
 
@@ -28,12 +28,12 @@ require (
 	github.com/onsi/ginkgo v1.16.5 // indirect
 	github.com/onsi/gomega v1.24.0 // indirect
 	github.com/spf13/pflag v1.1.0 // indirect
-	golang.org/x/exp/typeparams v0.0.0-20261206190424-7640f1e0f9bf // indirect
-	golang.org/x/mod v0.43.0 // indirect
+	golang.org/x/exp/typeparams v0.0.0-20261211212107-2c960c75c82f // indirect
+	golang.org/x/mod v0.44.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
-	golang.org/x/telemetry v0.0.0-20261202151440-a64a06f94404 // indirect
-	golang.org/x/vuln v1.10.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
+	golang.org/x/telemetry v0.0.0-20261211134055-24ec0bb290ec // indirect
+	golang.org/x/vuln v1.11.0 // indirect
 )
 
 tool (
