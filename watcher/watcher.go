@@ -4,9 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"math"
 	"os"
+	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -15,8 +16,6 @@ import (
 	"github.com/bmatcuk/doublestar/v4"
 	"github.com/fsnotify/fsnotify"
 )
-
-const forever = time.Duration(math.MaxInt64)
 
 type Config struct {
 	RootPath         string
@@ -30,6 +29,8 @@ type Watcher struct {
 	ChangedFilesCn chan struct{}
 	ErrorsCn       chan error
 	fsnWatcher     *fsnotify.Watcher
+	dirPatterns    []string
+	watchedDirs    map[string]bool
 }
 
 func NewWatcher(cfg Config) (*Watcher, error) {
@@ -44,7 +45,7 @@ func NewWatcher(cfg Config) (*Watcher, error) {
 	cfg.RootPath = filepath.Clean(cfg.RootPath)
 
 	for _, pattern := range append(cfg.Patterns, cfg.IgnorePatterns...) {
-		if !doublestar.ValidatePattern(pattern) {
+		if !doublestar.ValidatePattern(filepath.ToSlash(pattern)) {
 			return nil, fmt.Errorf("invalid pattern: %v", pattern)
 		}
 	}
@@ -53,6 +54,8 @@ func NewWatcher(cfg Config) (*Watcher, error) {
 		Config:         cfg,
 		ChangedFilesCn: make(chan struct{}),
 		ErrorsCn:       make(chan error),
+		dirPatterns:    directoryPatterns(cfg.Patterns),
+		watchedDirs:    make(map[string]bool),
 	}
 	w.fsnWatcher, err = fsnotify.NewWatcher()
 	if err != nil {
@@ -72,6 +75,23 @@ func NewWatcher(cfg Config) (*Watcher, error) {
 	return w, nil
 }
 
+// A pattern such as src/**/*.go needs watches on src and its descendants,
+// as well as their parents to catch new and renamed directories.
+func directoryPatterns(patterns []string) []string {
+	var dirs []string
+	for _, pattern := range patterns {
+		for p := filepath.ToSlash(pattern); p != "." && p != "/"; p = path.Dir(p) {
+			// A slash inside a brace alternative can split a valid pattern.
+			// In that case only filter on the complete path of each event.
+			if !doublestar.ValidatePattern(p) {
+				return []string{"**"}
+			}
+			dirs = append(dirs, p)
+		}
+	}
+	return dirs
+}
+
 func (w *Watcher) addRecursively(path string) error {
 	if err := filepath.WalkDir(path, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -86,22 +106,9 @@ func (w *Watcher) addRecursively(path string) error {
 			return nil
 		}
 
-		match, err := w.match(w.Config.Patterns, path)
-		if err != nil {
-			panic(fmt.Sprintf("bug detected: pattern match failed: %s: %s", path, err))
-		}
-		if !match {
-			logrus.Debugf("not a match: %s", path)
-			return nil
-		}
-
-		match, err = w.match(w.Config.IgnorePatterns, path)
-		if err != nil {
-			panic(fmt.Sprintf("bug detected: pattern match failed: %s: %s", path, err))
-		}
-		if match {
+		if path != w.Config.RootPath && (!w.match(w.dirPatterns, path) || w.match(w.Config.IgnorePatterns, path)) {
 			logrus.Debugf("ignoring: %s", path)
-			return nil
+			return filepath.SkipDir
 		}
 
 		if err := w.fsnWatcher.Add(path); err != nil {
@@ -109,7 +116,9 @@ func (w *Watcher) addRecursively(path string) error {
 				return fmt.Errorf("failed to watch root %s: %s", path, err)
 			}
 			logrus.Errorf("failed to watch %s: %s", path, err)
+			return nil
 		}
+		w.watchedDirs[path] = true
 		logrus.Debugf("watching: %s", path)
 
 		return nil
@@ -133,61 +142,72 @@ func isNewDirectory(event fsnotify.Event) (bool, error) {
 	return fileInfo.IsDir(), nil
 }
 
-func (w *Watcher) match(patterns []string, path string) (bool, error) {
+func (w *Watcher) match(patterns []string, name string) bool {
+	rel, err := filepath.Rel(w.Config.RootPath, name)
+	if err != nil {
+		return false
+	}
+	rel = filepath.ToSlash(rel)
 	for _, pattern := range patterns {
-		pathSeparator := string(os.PathSeparator)
-		absPattern := w.Config.RootPath + pathSeparator + strings.TrimPrefix(pattern, pathSeparator)
-		match, err := doublestar.PathMatch(
-			absPattern,
-			path,
-		)
-		if err != nil {
-			return false, err
-		}
-		if match {
-			return true, nil
+		if doublestar.MatchUnvalidated(strings.TrimPrefix(filepath.ToSlash(pattern), "/"), rel) {
+			return true
 		}
 	}
-	return false, nil
+	return false
 }
 
-func (w *Watcher) processEvent(
-	event fsnotify.Event,
-	lastChangedTime *time.Time,
-	debounceWait *time.Duration,
-) {
-	logrus.Tracef("event: %v", event)
+func (w *Watcher) removeWatch(name string) error {
+	err := w.fsnWatcher.Remove(name)
+	if errors.Is(err, fsnotify.ErrNonExistentWatch) || errors.Is(err, fs.ErrNotExist) {
+		return nil // fsnotify may already have removed the watch
+	}
+	return err
+}
 
-	addRecursively, err := isNewDirectory(event)
+func (w *Watcher) forgetDirectory(name string) error {
+	prefix := name + string(filepath.Separator)
+	for dir := range w.watchedDirs {
+		if dir == name || strings.HasPrefix(dir, prefix) {
+			delete(w.watchedDirs, dir)
+			if err := w.removeWatch(dir); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (w *Watcher) handleEvent(event fsnotify.Event) (bool, error) {
+	// A moved directory can no longer be identified with Stat at its old path.
+	if (event.Has(fsnotify.Rename) || event.Has(fsnotify.Remove)) && w.watchedDirs[event.Name] {
+		return true, w.forgetDirectory(event.Name)
+	}
+	dir, err := isNewDirectory(event)
 	if err != nil {
-		w.ErrorsCn <- err
-	} else if addRecursively {
+		return false, err
+	}
+	// Windows keeps watches on moved directories. The new name can be
+	// outside the configured patterns, so detach before matching it again.
+	if runtime.GOOS == "windows" && dir && event.Has(fsnotify.Create) {
+		if err := w.removeWatch(event.Name); err != nil {
+			return false, err
+		}
+	}
+	if w.match(w.Config.IgnorePatterns, event.Name) {
+		return false, nil
+	}
+	if dir {
 		if err := w.addRecursively(event.Name); err != nil {
-			w.ErrorsCn <- err
+			return false, err
 		}
+		return w.watchedDirs[event.Name], nil
 	}
-
-	logrus.Infof("Changed: %s (%s)", event.Name, event.Op)
-	now := time.Now()
-	if lastChangedTime.IsZero() {
-		logrus.Trace("first event received, waiting to debounce")
-		*debounceWait = w.Config.DebounceDuration
-	} else {
-		if now.Sub(*lastChangedTime) > w.Config.DebounceDuration {
-			logrus.Trace("debounced, sending change event")
-			w.ChangedFilesCn <- struct{}{}
-			*debounceWait = forever
-		} else {
-			logrus.Trace("change was too fast, debouncing")
-			*debounceWait = w.Config.DebounceDuration
-		}
-	}
-	*lastChangedTime = now
+	return w.match(w.Config.Patterns, event.Name) || w.match(w.Config.Patterns, filepath.Dir(event.Name)), nil
 }
 
 func (w *Watcher) watch() {
-	debounceWait := time.Duration(0)
-	var lastChangedTime time.Time
+	timer := time.NewTimer(0) // initial build
+	defer timer.Stop()
 	for {
 		select {
 		// TODO cancellation contexts
@@ -195,11 +215,16 @@ func (w *Watcher) watch() {
 			if !ok { // Channel was closed (i.e. Watcher.Close() was called).
 				return
 			}
-			w.processEvent(event, &lastChangedTime, &debounceWait)
-		case <-time.After(debounceWait):
+			logrus.Tracef("event: %v", event)
+			changed, err := w.handleEvent(event)
+			if err != nil {
+				w.ErrorsCn <- err
+			} else if changed {
+				logrus.Infof("Changed: %s (%s)", event.Name, event.Op)
+				timer.Reset(w.Config.DebounceDuration)
+			}
+		case <-timer.C:
 			w.ChangedFilesCn <- struct{}{}
-			debounceWait = forever
-			lastChangedTime = time.Time{}
 		case err, ok := <-w.fsnWatcher.Errors:
 			if !ok { // Channel was closed (i.e. Watcher.Close() was called).
 				return
