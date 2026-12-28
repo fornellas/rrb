@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	al.essio.dev/pkg/shellescape v1.6.1
-	github.com/bmatcuk/doublestar/v4 v4.10.7
+	github.com/bmatcuk/doublestar/v4 v4.10.9
 	github.com/client9/misspell v0.3.4
 	github.com/fatih/color v1.19.0
 	github.com/fsnotify/fsnotify v1.10.1
@@ -28,11 +28,11 @@ require (
 	github.com/onsi/ginkgo v1.16.5 // indirect
 	github.com/onsi/gomega v1.24.0 // indirect
 	github.com/spf13/pflag v1.1.0 // indirect
-	golang.org/x/exp/typeparams v0.0.0-20261211212107-2c960c75c82f // indirect
+	golang.org/x/exp/typeparams v0.0.0-20261221221335-b60be12c2001 // indirect
 	golang.org/x/mod v0.44.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
-	golang.org/x/telemetry v0.0.0-20261211134055-24ec0bb290ec // indirect
+	golang.org/x/telemetry v0.0.0-20261221175618-fabedb13fb02 // indirect
 	golang.org/x/vuln v1.11.0 // indirect
 )
 
